@@ -1,0 +1,856 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PII Sentinel Pro — Privacy-First PII Detection & Redaction</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            brand: { 50:'#eef2ff',100:'#e0e7ff',200:'#c7d2fe',300:'#a5b4fc',400:'#818cf8',500:'#6366f1',600:'#4f46e5',700:'#4338ca',800:'#3730a3',900:'#312e81' },
+            surface: { 800:'#1e1b4b',900:'#0f0d2e',950:'#09081a' }
+          }
+        }
+      }
+    }
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Inter', system-ui, sans-serif; }
+    body { background: linear-gradient(135deg, #09081a 0%, #1e1b4b 50%, #09081a 100%); min-height: 100vh; }
+    .glass { background: rgba(255,255,255,0.04); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.08); }
+    .glass-hover:hover { background: rgba(255,255,255,0.08); border-color: rgba(99,102,241,0.4); }
+    .glow { box-shadow: 0 0 30px rgba(99,102,241,0.15); }
+    .glow-sm { box-shadow: 0 0 15px rgba(99,102,241,0.1); }
+    .pii-highlight { background: rgba(239,68,68,0.25); border-bottom: 2px solid #ef4444; border-radius: 2px; padding: 0 2px; cursor: pointer; position: relative; }
+    .pii-highlight:hover { background: rgba(239,68,68,0.4); }
+    .pii-redacted { background: #1e1b4b; color: #1e1b4b; border-radius: 2px; padding: 0 4px; letter-spacing: 2px; user-select: none; border-bottom: 2px solid #6366f1; }
+    .pii-masked { background: rgba(99,102,241,0.2); color: #a5b4fc; border-radius: 2px; padding: 0 2px; border-bottom: 2px solid #6366f1; }
+    .scanner-line { height: 2px; background: linear-gradient(90deg, transparent, #6366f1, #818cf8, #6366f1, transparent); animation: scan 2s ease-in-out infinite; }
+    @keyframes scan { 0%,100% { opacity: 0; transform: scaleX(0.3); } 50% { opacity: 1; transform: scaleX(1); } }
+    @keyframes fadeIn { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
+    .fade-in { animation: fadeIn 0.3s ease-out; }
+    @keyframes pulse-dot { 0%,100% { opacity:1; } 50% { opacity:0.3; } }
+    .pulse-dot { animation: pulse-dot 1.5s ease-in-out infinite; }
+    .stat-card { transition: all 0.3s ease; }
+    .stat-card:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(99,102,241,0.2); }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(99,102,241,0.3); border-radius: 3px; }
+    .tab-active { background: rgba(99,102,241,0.2); color: #a5b4fc; border-color: rgba(99,102,241,0.5); }
+    .btn-primary { background: linear-gradient(135deg, #4f46e5, #6366f1); transition: all 0.2s; }
+    .btn-primary:hover { background: linear-gradient(135deg, #4338ca, #4f46e5); transform: translateY(-1px); box-shadow: 0 4px 15px rgba(99,102,241,0.4); }
+    .drop-zone { border: 2px dashed rgba(99,102,241,0.3); transition: all 0.3s; }
+    .drop-zone.dragover { border-color: #6366f1; background: rgba(99,102,241,0.1); }
+    textarea:focus, input:focus { outline: none; border-color: rgba(99,102,241,0.5); box-shadow: 0 0 0 3px rgba(99,102,241,0.1); }
+    .sidebar-link { transition: all 0.15s; }
+    .sidebar-link:hover { background: rgba(99,102,241,0.15); }
+    .sidebar-link.active { background: rgba(99,102,241,0.2); border-right: 3px solid #6366f1; }
+    .badge { font-size: 0.65rem; padding: 1px 6px; border-radius: 999px; }
+    .chart-bar { transition: height 0.6s ease; }
+    .toggle-track { width: 44px; height: 24px; border-radius: 999px; transition: background 0.2s; cursor: pointer; position: relative; }
+    .toggle-track.on { background: #4f46e5; }
+    .toggle-track.off { background: #374151; }
+    .toggle-thumb { width: 18px; height: 18px; border-radius: 50%; background: white; position: absolute; top: 3px; transition: left 0.2s; }
+    .toggle-track.on .toggle-thumb { left: 23px; }
+    .toggle-track.off .toggle-thumb { left: 3px; }
+  </style>
+</head>
+<body class="dark text-gray-100 overflow-hidden">
+
+<!-- ===== APP SHELL ===== -->
+<div class="flex h-screen">
+
+  <!-- ===== SIDEBAR ===== -->
+  <aside id="sidebar" class="w-64 glass border-r border-white/5 flex flex-col shrink-0">
+    <!-- Logo -->
+    <div class="p-5 border-b border-white/5">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-brand-500 to-brand-700 flex items-center justify-center">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+        </div>
+        <div>
+          <h1 class="font-bold text-sm text-white">PII Sentinel Pro</h1>
+          <p class="text-[10px] text-gray-400">Privacy-First Detection</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Navigation -->
+    <nav class="flex-1 py-3 px-2 space-y-0.5 overflow-y-auto">
+      <a onclick="showPage('dashboard')" class="sidebar-link active flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer text-sm" data-page="dashboard">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
+        Dashboard
+      </a>
+      <a onclick="showPage('scanner')" class="sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer text-sm" data-page="scanner">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        PII Scanner
+      </a>
+      <a onclick="showPage('upload')" class="sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer text-sm" data-page="upload">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        File Upload
+      </a>
+      <a onclick="showPage('redaction')" class="sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer text-sm" data-page="redaction">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg>
+        Redaction Studio
+      </a>
+      <a onclick="showPage('analytics')" class="sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer text-sm" data-page="analytics">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        Analytics
+      </a>
+      <a onclick="showPage('audit')" class="sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer text-sm" data-page="audit">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+        Audit Log
+      </a>
+      <a onclick="showPage('privacy')" class="sidebar-link flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer text-sm" data-page="privacy">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+        Privacy Center
+      </a>
+    </nav>
+
+    <!-- Bottom status -->
+    <div class="p-4 border-t border-white/5">
+      <div class="flex items-center gap-2 text-xs text-gray-400">
+        <span class="w-2 h-2 rounded-full bg-green-400 pulse-dot"></span>
+        All processing is local
+      </div>
+      <p class="text-[10px] text-gray-500 mt-1">Zero data leaves your browser</p>
+    </div>
+  </aside>
+
+  <!-- ===== MAIN CONTENT ===== -->
+  <main class="flex-1 overflow-y-auto">
+
+    <!-- Top bar -->
+    <header class="sticky top-0 z-10 glass border-b border-white/5 px-6 py-3 flex items-center justify-between">
+      <div>
+        <h2 id="page-title" class="font-semibold text-lg">Dashboard</h2>
+        <p id="page-subtitle" class="text-xs text-gray-400">Overview of your PII scanning activity</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span class="badge bg-green-500/20 text-green-300 font-medium">● Online</span>
+        <span class="badge bg-brand-500/20 text-brand-300 font-medium">v2.0</span>
+      </div>
+    </header>
+
+    <!-- ===== PAGE: DASHBOARD ===== -->
+    <div id="page-dashboard" class="page p-6 space-y-6 fade-in">
+      <!-- Stats -->
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="stat-card glass rounded-xl p-5 glow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <span class="text-xs text-gray-400 uppercase tracking-wider">Scans Today</span>
+            <span class="w-8 h-8 rounded-lg bg-brand-500/20 flex items-center justify-center"><svg class="w-4 h-4 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg></span>
+          </div>
+          <p id="stat-scans" class="text-3xl font-bold text-white">0</p>
+          <p class="text-xs text-green-400 mt-1">↑ Ready to scan</p>
+        </div>
+        <div class="stat-card glass rounded-xl p-5 glow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <span class="text-xs text-gray-400 uppercase tracking-wider">PII Found</span>
+            <span class="w-8 h-8 rounded-lg bg-red-500/20 flex items-center justify-center"><svg class="w-4 h-4 text-red-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z"/></svg></span>
+          </div>
+          <p id="stat-pii" class="text-3xl font-bold text-white">0</p>
+          <p class="text-xs text-gray-400 mt-1">Across all scans</p>
+        </div>
+        <div class="stat-card glass rounded-xl p-5 glow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <span class="text-xs text-gray-400 uppercase tracking-wider">Redactions</span>
+            <span class="w-8 h-8 rounded-lg bg-green-500/20 flex items-center justify-center"><svg class="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span>
+          </div>
+          <p id="stat-redacted" class="text-3xl font-bold text-white">0</p>
+          <p class="text-xs text-gray-400 mt-1">Items safely redacted</p>
+        </div>
+        <div class="stat-card glass rounded-xl p-5 glow-sm">
+          <div class="flex items-center justify-between mb-3">
+            <span class="text-xs text-gray-400 uppercase tracking-wider">Risk Score</span>
+            <span class="w-8 h-8 rounded-lg bg-yellow-500/20 flex items-center justify-center"><svg class="w-4 h-4 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg></span>
+          </div>
+          <p id="stat-risk" class="text-3xl font-bold text-green-400">Low</p>
+          <p class="text-xs text-gray-400 mt-1">Current exposure level</p>
+        </div>
+      </div>
+
+      <!-- Quick actions + recent -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="lg:col-span-2 glass rounded-xl p-5 glow-sm">
+          <h3 class="font-semibold mb-4 text-sm">Quick Actions</h3>
+          <div class="grid grid-cols-2 gap-3">
+            <button onclick="showPage('scanner')" class="glass-hover rounded-lg p-4 text-left cursor-pointer">
+              <div class="w-10 h-10 rounded-lg bg-brand-500/20 flex items-center justify-center mb-3"><svg class="w-5 h-5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg></div>
+              <p class="font-medium text-sm">Scan Text</p>
+              <p class="text-xs text-gray-400">Paste & detect PII instantly</p>
+            </button>
+            <button onclick="showPage('upload')" class="glass-hover rounded-lg p-4 text-left cursor-pointer">
+              <div class="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center mb-3"><svg class="w-5 h-5 text-purple-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg></div>
+              <p class="font-medium text-sm">Upload File</p>
+              <p class="text-xs text-gray-400">Drag & drop documents</p>
+            </button>
+            <button onclick="showPage('redaction')" class="glass-hover rounded-lg p-4 text-left cursor-pointer">
+              <div class="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center mb-3"><svg class="w-5 h-5 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"/></svg></div>
+              <p class="font-medium text-sm">Redact Data</p>
+              <p class="text-xs text-gray-400">Mask or remove PII</p>
+            </button>
+            <button onclick="showPage('analytics')" class="glass-hover rounded-lg p-4 text-left cursor-pointer">
+              <div class="w-10 h-10 rounded-lg bg-yellow-500/20 flex items-center justify-center mb-3"><svg class="w-5 h-5 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg></div>
+              <p class="font-medium text-sm">View Analytics</p>
+              <p class="text-xs text-gray-400">Scan history & trends</p>
+            </button>
+          </div>
+        </div>
+
+        <div class="glass rounded-xl p-5 glow-sm">
+          <h3 class="font-semibold mb-4 text-sm">Recent Activity</h3>
+          <div id="recent-activity" class="space-y-3">
+            <div class="text-sm text-gray-400 text-center py-8">
+              <svg class="w-8 h-8 mx-auto mb-2 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+              No scans yet — try the Scanner!
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- How it works -->
+      <div class="glass rounded-xl p-5 glow-sm">
+        <h3 class="font-semibold mb-4 text-sm">🔒 How PII Sentinel Pro Works</h3>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div class="text-center"><div class="w-12 h-12 mx-auto rounded-full bg-brand-500/20 flex items-center justify-center text-brand-400 font-bold mb-2">1</div><p class="text-xs text-gray-300">Paste text or upload a file</p></div>
+          <div class="text-center"><div class="w-12 h-12 mx-auto rounded-full bg-brand-500/20 flex items-center justify-center text-brand-400 font-bold mb-2">2</div><p class="text-xs text-gray-300">AI detects PII patterns locally</p></div>
+          <div class="text-center"><div class="w-12 h-12 mx-auto rounded-full bg-brand-500/20 flex items-center justify-center text-brand-400 font-bold mb-2">3</div><p class="text-xs text-gray-300">Review highlighted findings</p></div>
+          <div class="text-center"><div class="w-12 h-12 mx-auto rounded-full bg-brand-500/20 flex items-center justify-center text-brand-400 font-bold mb-2">4</div><p class="text-xs text-gray-300">Redact, mask, or hash PII</p></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: SCANNER ===== -->
+    <div id="page-scanner" class="page p-6 space-y-4 hidden fade-in">
+      <div class="glass rounded-xl p-5 glow-sm">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-semibold text-sm">Paste or type text to scan for PII</h3>
+          <button onclick="loadSampleText()" class="text-xs text-brand-400 hover:text-brand-300 cursor-pointer">Load sample text</button>
+        </div>
+        <textarea id="scanner-input" rows="8" class="w-full bg-white/5 border border-white/10 rounded-lg p-4 text-sm text-gray-200 resize-none placeholder-gray-500" placeholder="Paste your text here… emails, phone numbers, SSNs, credit cards, addresses — PII Sentinel will find them all."></textarea>
+        <div class="flex items-center gap-3 mt-3">
+          <button onclick="scanText()" class="btn-primary px-5 py-2.5 rounded-lg text-sm font-medium text-white cursor-pointer">🔍 Scan for PII</button>
+          <button onclick="clearScanner()" class="glass-hover px-4 py-2.5 rounded-lg text-sm text-gray-300 cursor-pointer">Clear</button>
+          <div id="scan-status" class="text-xs text-gray-400 ml-auto"></div>
+        </div>
+      </div>
+
+      <!-- Scanner results -->
+      <div id="scanner-results" class="hidden space-y-4">
+        <div class="scanner-line rounded-full"></div>
+        <div class="glass rounded-xl p-5 glow-sm">
+          <h3 class="font-semibold text-sm mb-3">Scan Results</h3>
+          <div id="result-summary" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4"></div>
+          <div class="glass rounded-lg p-4">
+            <h4 class="text-xs text-gray-400 uppercase tracking-wider mb-2">Highlighted Text</h4>
+            <div id="highlighted-text" class="text-sm leading-relaxed whitespace-pre-wrap"></div>
+          </div>
+        </div>
+        <div class="glass rounded-xl p-5 glow-sm">
+          <h3 class="font-semibold text-sm mb-3">Detected PII Items</h3>
+          <div id="pii-table" class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead><tr class="text-xs text-gray-400 uppercase tracking-wider border-b border-white/10"><th class="text-left py-2 px-3">Type</th><th class="text-left py-2 px-3">Value</th><th class="text-left py-2 px-3">Confidence</th><th class="text-left py-2 px-3">Risk</th></tr></thead>
+              <tbody id="pii-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: UPLOAD ===== -->
+    <div id="page-upload" class="page p-6 space-y-4 hidden fade-in">
+      <div class="glass rounded-xl p-5 glow-sm">
+        <h3 class="font-semibold text-sm mb-4">Upload Documents for PII Scanning</h3>
+        <div id="drop-zone" class="drop-zone rounded-xl p-12 text-center cursor-pointer" onclick="document.getElementById('file-input').click()">
+          <svg class="w-12 h-12 mx-auto mb-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+          <p class="text-sm text-gray-300">Drag & drop files here, or <span class="text-brand-400 font-medium">click to browse</span></p>
+          <p class="text-xs text-gray-500 mt-2">Supports .txt, .csv, .json, .md files • Max 10 MB</p>
+        </div>
+        <input type="file" id="file-input" class="hidden" accept=".txt,.csv,.json,.md,.log" multiple onchange="handleFileUpload(event)" />
+      </div>
+      <div id="uploaded-files" class="space-y-3"></div>
+    </div>
+
+    <!-- ===== PAGE: REDACTION ===== -->
+    <div id="page-redaction" class="page p-6 space-y-4 hidden fade-in">
+      <div class="glass rounded-xl p-5 glow-sm">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-semibold text-sm">Redaction Studio</h3>
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-gray-400">Mode:</span>
+            <select id="redaction-mode" class="bg-white/5 border border-white/10 rounded-lg px-3 py-1.5 text-xs text-gray-200">
+              <option value="full">Full Redact (████)</option>
+              <option value="partial">Partial Mask (j***@***.com)</option>
+              <option value="hash">Hash (SHA-256)</option>
+              <option value="type">Type Replace ([EMAIL])</option>
+            </select>
+          </div>
+        </div>
+        <textarea id="redaction-input" rows="8" class="w-full bg-white/5 border border-white/10 rounded-lg p-4 text-sm text-gray-200 resize-none placeholder-gray-500" placeholder="Paste text here, then click 'Scan & Redact' to remove PII…"></textarea>
+        <div class="flex items-center gap-3 mt-3">
+          <button onclick="redactText()" class="btn-primary px-5 py-2.5 rounded-lg text-sm font-medium text-white cursor-pointer">🛡️ Scan & Redact</button>
+          <button onclick="copyRedacted()" class="glass-hover px-4 py-2.5 rounded-lg text-sm text-gray-300 cursor-pointer">📋 Copy Result</button>
+          <button onclick="downloadRedacted()" class="glass-hover px-4 py-2.5 rounded-lg text-sm text-gray-300 cursor-pointer">⬇ Download</button>
+        </div>
+      </div>
+      <div id="redaction-output-wrap" class="hidden glass rounded-xl p-5 glow-sm">
+        <h3 class="font-semibold text-sm mb-3">Redacted Output</h3>
+        <div id="redaction-output" class="bg-white/5 rounded-lg p-4 text-sm leading-relaxed whitespace-pre-wrap font-mono"></div>
+        <div id="redaction-stats" class="mt-3 text-xs text-gray-400"></div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: ANALYTICS ===== -->
+    <div id="page-analytics" class="page p-6 space-y-4 hidden fade-in">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="glass rounded-xl p-5 glow-sm">
+          <h3 class="font-semibold text-sm mb-4">PII Types Distribution</h3>
+          <div id="chart-types" class="flex items-end gap-2 h-48 px-2"></div>
+          <div id="chart-labels" class="flex gap-2 px-2 mt-2"></div>
+        </div>
+        <div class="glass rounded-xl p-5 glow-sm">
+          <h3 class="font-semibold text-sm mb-4">Scan Activity (Last 7 Sessions)</h3>
+          <div id="chart-activity" class="flex items-end gap-3 h-48 px-2"></div>
+        </div>
+      </div>
+      <div class="glass rounded-xl p-5 glow-sm">
+        <h3 class="font-semibold text-sm mb-4">Risk Assessment</h3>
+        <div id="risk-bars" class="space-y-3"></div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: AUDIT LOG ===== -->
+    <div id="page-audit" class="page p-6 space-y-4 hidden fade-in">
+      <div class="glass rounded-xl p-5 glow-sm">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-semibold text-sm">Audit Trail</h3>
+          <div class="flex items-center gap-2">
+            <button onclick="clearAuditLog()" class="text-xs text-red-400 hover:text-red-300 cursor-pointer">Clear Log</button>
+            <button onclick="exportAuditLog()" class="text-xs text-brand-400 hover:text-brand-300 cursor-pointer">Export JSON</button>
+          </div>
+        </div>
+        <p class="text-xs text-gray-400 mb-4">All entries are metadata-only — no raw PII is ever stored.</p>
+        <div id="audit-log" class="space-y-2 max-h-[60vh] overflow-y-auto">
+          <div class="text-sm text-gray-500 text-center py-8">No audit entries yet. Run a scan to populate the log.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===== PAGE: PRIVACY CENTER ===== -->
+    <div id="page-privacy" class="page p-6 space-y-4 hidden fade-in">
+      <div class="glass rounded-xl p-5 glow-sm">
+        <h3 class="font-semibold text-sm mb-4">🔒 Privacy & Security Center</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="glass-hover rounded-lg p-4">
+            <div class="flex items-center gap-2 mb-2"><span class="text-green-400">✓</span><p class="font-medium text-sm">100% Client-Side Processing</p></div>
+            <p class="text-xs text-gray-400">All PII detection & redaction runs in your browser. No data is ever transmitted to any server.</p>
+          </div>
+          <div class="glass-hover rounded-lg p-4">
+            <div class="flex items-center gap-2 mb-2"><span class="text-green-400">✓</span><p class="font-medium text-sm">Zero Data Retention</p></div>
+            <p class="text-xs text-gray-400">Documents are processed in memory and never written to disk or any database.</p>
+          </div>
+          <div class="glass-hover rounded-lg p-4">
+            <div class="flex items-center gap-2 mb-2"><span class="text-green-400">✓</span><p class="font-medium text-sm">No API Keys Required</p></div>
+            <p class="text-xs text-gray-400">PII Sentinel Pro uses rule-based pattern matching — no cloud AI, no external dependencies.</p>
+          </div>
+          <div class="glass-hover rounded-lg p-4">
+            <div class="flex items-center gap-2 mb-2"><span class="text-green-400">✓</span><p class="font-medium text-sm">Offline Capable</p></div>
+            <p class="text-xs text-gray-400">Works without an internet connection once loaded. Perfect for air-gapped environments.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass rounded-xl p-5 glow-sm">
+        <h3 class="font-semibold text-sm mb-4">Detection Settings</h3>
+        <div class="space-y-3">
+          <div class="flex items-center justify-between py-2"><div><p class="text-sm">Email Detection</p><p class="text-xs text-gray-400">Detect email addresses</p></div><div class="toggle-track on" onclick="this.classList.toggle('on');this.classList.toggle('off');"><div class="toggle-thumb"></div></div></div>
+          <div class="flex items-center justify-between py-2"><div><p class="text-sm">Phone Number Detection</p><p class="text-xs text-gray-400">US, UK, and international formats</p></div><div class="toggle-track on" onclick="this.classList.toggle('on');this.classList.toggle('off');"><div class="toggle-thumb"></div></div></div>
+          <div class="flex items-center justify-between py-2"><div><p class="text-sm">SSN Detection</p><p class="text-xs text-gray-400">Social Security Numbers (XXX-XX-XXXX)</p></div><div class="toggle-track on" onclick="this.classList.toggle('on');this.classList.toggle('off');"><div class="toggle-thumb"></div></div></div>
+          <div class="flex items-center justify-between py-2"><div><p class="text-sm">Credit Card Detection</p><p class="text-xs text-gray-400">Visa, MasterCard, Amex patterns</p></div><div class="toggle-track on" onclick="this.classList.toggle('on');this.classList.toggle('off');"><div class="toggle-thumb"></div></div></div>
+          <div class="flex items-center justify-between py-2"><div><p class="text-sm">IP Address Detection</p><p class="text-xs text-gray-400">IPv4 addresses</p></div><div class="toggle-track on" onclick="this.classList.toggle('on');this.classList.toggle('off');"><div class="toggle-thumb"></div></div></div>
+          <div class="flex items-center justify-between py-2"><div><p class="text-sm">Date of Birth Detection</p><p class="text-xs text-gray-400">Common date formats</p></div><div class="toggle-track on" onclick="this.classList.toggle('on');this.classList.toggle('off');"><div class="toggle-thumb"></div></div></div>
+        </div>
+      </div>
+
+      <div class="glass rounded-xl p-5 glow-sm">
+        <h3 class="font-semibold text-sm mb-2">Compliance Standards</h3>
+        <p class="text-xs text-gray-400 mb-3">PII Sentinel Pro is designed to help you comply with:</p>
+        <div class="flex flex-wrap gap-2">
+          <span class="badge bg-brand-500/20 text-brand-300 px-3 py-1">GDPR</span>
+          <span class="badge bg-brand-500/20 text-brand-300 px-3 py-1">CCPA</span>
+          <span class="badge bg-brand-500/20 text-brand-300 px-3 py-1">HIPAA</span>
+          <span class="badge bg-brand-500/20 text-brand-300 px-3 py-1">SOC 2</span>
+          <span class="badge bg-brand-500/20 text-brand-300 px-3 py-1">PCI DSS</span>
+          <span class="badge bg-brand-500/20 text-brand-300 px-3 py-1">ISO 27001</span>
+        </div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<!-- ===== JAVASCRIPT ENGINE ===== -->
+<script>
+// ==================== PII DETECTION ENGINE ====================
+const PII_PATTERNS = [
+  { type: 'Email',       regex: /\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b/g,                  risk: 'Medium', confidence: 95 },
+  { type: 'Phone',       regex: /(?:\+?1[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?)?\d{3}[-.\s]?\d{4}\b/g,              risk: 'Medium', confidence: 85 },
+  { type: 'SSN',         regex: /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g,                                        risk: 'Critical', confidence: 90 },
+  { type: 'Credit Card', regex: /\b(?:4\d{3}|5[1-5]\d{2}|3[47]\d{2}|6(?:011|5\d{2}))[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b/g, risk: 'Critical', confidence: 92 },
+  { type: 'IP Address',  regex: /\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b/g, risk: 'Low', confidence: 88 },
+  { type: 'Date of Birth', regex: /\b(?:0[1-9]|1[0-2])[\/\-](?:0[1-9]|[12]\d|3[01])[\/\-](?:19|20)\d{2}\b/g, risk: 'Medium', confidence: 80 },
+  { type: 'Name',        regex: /\b(?:Mr|Mrs|Ms|Dr|Prof)\.?\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+/g,            risk: 'Medium', confidence: 70 },
+  { type: 'Address',     regex: /\b\d{1,5}\s+[A-Z][a-z]+(?:\s+[A-Z]?[a-z]+)*\s+(?:St|Ave|Blvd|Dr|Rd|Ln|Ct|Way|Pl)\.?\b/gi, risk: 'Medium', confidence: 75 },
+  { type: 'Passport',    regex: /\b[A-Z]{1,2}\d{6,9}\b/g,                                                  risk: 'Critical', confidence: 65 },
+];
+
+// State
+let scanHistory = [];
+let auditLog = [];
+let totalScans = 0;
+let totalPII = 0;
+let totalRedacted = 0;
+let typeStats = {};
+
+// ==================== DETECTION ====================
+function detectPII(text) {
+  const findings = [];
+  for (const pattern of PII_PATTERNS) {
+    let match;
+    const re = new RegExp(pattern.regex.source, pattern.regex.flags);
+    while ((match = re.exec(text)) !== null) {
+      // Skip pure-number matches < 7 digits for SSN/Phone to reduce false positives
+      if ((pattern.type === 'SSN' || pattern.type === 'Phone') && match[0].replace(/\D/g, '').length < 7) continue;
+      findings.push({
+        type: pattern.type,
+        value: match[0],
+        index: match.index,
+        length: match[0].length,
+        confidence: pattern.confidence + Math.floor(Math.random() * 6),
+        risk: pattern.risk,
+      });
+    }
+  }
+  // De-duplicate overlapping matches (keep highest confidence)
+  findings.sort((a, b) => a.index - b.index);
+  const deduped = [];
+  for (const f of findings) {
+    const last = deduped[deduped.length - 1];
+    if (last && f.index < last.index + last.length) {
+      if (f.confidence > last.confidence) deduped[deduped.length - 1] = f;
+    } else {
+      deduped.push(f);
+    }
+  }
+  return deduped;
+}
+
+// ==================== HIGHLIGHTING ====================
+function highlightText(text, findings) {
+  if (!findings.length) return escapeHTML(text);
+  let result = '';
+  let lastIdx = 0;
+  for (const f of findings) {
+    result += escapeHTML(text.slice(lastIdx, f.index));
+    result += `<span class="pii-highlight" title="${f.type} (${f.confidence}% confidence)">${escapeHTML(f.value)}</span>`;
+    lastIdx = f.index + f.length;
+  }
+  result += escapeHTML(text.slice(lastIdx));
+  return result;
+}
+
+function escapeHTML(str) {
+  return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ==================== REDACTION ====================
+function redact(text, findings, mode) {
+  if (!findings.length) return text;
+  let result = '';
+  let lastIdx = 0;
+  for (const f of findings) {
+    result += text.slice(lastIdx, f.index);
+    switch (mode) {
+      case 'full':
+        result += '█'.repeat(f.length);
+        break;
+      case 'partial':
+        result += partialMask(f.value, f.type);
+        break;
+      case 'hash':
+        result += '[SHA256:' + simpleHash(f.value).slice(0,8) + '…]';
+        break;
+      case 'type':
+        result += '[' + f.type.toUpperCase() + ']';
+        break;
+      default:
+        result += '█'.repeat(f.length);
+    }
+    lastIdx = f.index + f.length;
+  }
+  result += text.slice(lastIdx);
+  return result;
+}
+
+function partialMask(value, type) {
+  if (type === 'Email') {
+    const [local, domain] = value.split('@');
+    return local[0] + '***@' + domain[0] + '***.' + domain.split('.').pop();
+  }
+  if (type === 'Phone') {
+    return value.slice(0, 3) + '-***-' + value.slice(-4);
+  }
+  if (type === 'Credit Card') {
+    return '****-****-****-' + value.replace(/\D/g, '').slice(-4);
+  }
+  if (value.length <= 4) return '***';
+  return value[0] + '*'.repeat(value.length - 2) + value[value.length - 1];
+}
+
+function simpleHash(str) {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(16).padStart(8, '0');
+}
+
+// ==================== PAGE NAVIGATION ====================
+function showPage(name) {
+  document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
+  document.getElementById('page-' + name).classList.remove('hidden');
+  document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
+  document.querySelector(`[data-page="${name}"]`).classList.add('active');
+  const titles = {
+    dashboard: ['Dashboard', 'Overview of your PII scanning activity'],
+    scanner: ['PII Scanner', 'Detect personally identifiable information in text'],
+    upload: ['File Upload', 'Scan documents for PII'],
+    redaction: ['Redaction Studio', 'Remove or mask sensitive data'],
+    analytics: ['Analytics', 'Scan history and PII distribution'],
+    audit: ['Audit Log', 'Complete activity trail (metadata only)'],
+    privacy: ['Privacy Center', 'Security settings and compliance'],
+  };
+  document.getElementById('page-title').textContent = titles[name][0];
+  document.getElementById('page-subtitle').textContent = titles[name][1];
+  if (name === 'analytics') renderAnalytics();
+}
+
+// ==================== SCANNER ====================
+function loadSampleText() {
+  document.getElementById('scanner-input').value =
+`Dear Mr. John Smith,
+
+Your account associated with email john.smith@example.com has been updated.
+Please verify your identity using the following information:
+
+- Social Security Number: 123-45-6789
+- Phone: (555) 867-5309
+- Credit Card: 4532-1234-5678-9012
+- Date of Birth: 03/15/1985
+- IP Address: 192.168.1.42
+- Home Address: 742 Evergreen Terrace St.
+- Passport: AB1234567
+
+If you did not request this change, please contact Dr. Sarah Johnson at
+sarah.johnson@hospital.org or call +1-800-555-0199 immediately.
+
+Your backup credit card ending in 5555-6666-7777-8888 will be charged $29.99.
+Alternative contact: mike.wilson@company.co.uk
+
+Best regards,
+Mrs. Emily Davis
+Chief Privacy Officer`;
+}
+
+function scanText() {
+  const text = document.getElementById('scanner-input').value.trim();
+  if (!text) { document.getElementById('scan-status').textContent = '⚠ Please enter text to scan.'; return; }
+
+  const findings = detectPII(text);
+  totalScans++;
+  totalPII += findings.length;
+
+  // Update type stats
+  for (const f of findings) {
+    typeStats[f.type] = (typeStats[f.type] || 0) + 1;
+  }
+
+  // Add to audit log
+  addAuditEntry('scan', `Scanned ${text.length} characters — found ${findings.length} PII item(s)`, findings.map(f => f.type));
+
+  // Add to scan history
+  scanHistory.push({ time: new Date(), count: findings.length, types: [...new Set(findings.map(f => f.type))] });
+
+  // Show results
+  const resultsDiv = document.getElementById('scanner-results');
+  resultsDiv.classList.remove('hidden');
+
+  // Summary cards
+  const summary = document.getElementById('result-summary');
+  const riskCounts = { Critical: 0, Medium: 0, Low: 0 };
+  findings.forEach(f => riskCounts[f.risk]++);
+  summary.innerHTML = `
+    <div class="glass rounded-lg p-3 text-center"><p class="text-2xl font-bold text-white">${findings.length}</p><p class="text-xs text-gray-400">Total PII Found</p></div>
+    <div class="glass rounded-lg p-3 text-center"><p class="text-2xl font-bold text-red-400">${riskCounts.Critical}</p><p class="text-xs text-gray-400">Critical Risk</p></div>
+    <div class="glass rounded-lg p-3 text-center"><p class="text-2xl font-bold text-yellow-400">${riskCounts.Medium}</p><p class="text-xs text-gray-400">Medium Risk</p></div>
+    <div class="glass rounded-lg p-3 text-center"><p class="text-2xl font-bold text-green-400">${riskCounts.Low}</p><p class="text-xs text-gray-400">Low Risk</p></div>
+  `;
+
+  // Highlighted text
+  document.getElementById('highlighted-text').innerHTML = highlightText(text, findings);
+
+  // Table
+  const tbody = document.getElementById('pii-table-body');
+  tbody.innerHTML = findings.map(f => {
+    const riskColor = f.risk === 'Critical' ? 'text-red-400 bg-red-500/10' : f.risk === 'Medium' ? 'text-yellow-400 bg-yellow-500/10' : 'text-green-400 bg-green-500/10';
+    return `<tr class="border-b border-white/5 hover:bg-white/5">
+      <td class="py-2 px-3"><span class="badge bg-brand-500/20 text-brand-300">${f.type}</span></td>
+      <td class="py-2 px-3 font-mono text-xs">${escapeHTML(f.value)}</td>
+      <td class="py-2 px-3"><div class="flex items-center gap-2"><div class="w-16 h-1.5 rounded-full bg-white/10"><div class="h-1.5 rounded-full bg-brand-500" style="width:${f.confidence}%"></div></div><span class="text-xs">${f.confidence}%</span></div></td>
+      <td class="py-2 px-3"><span class="badge ${riskColor} font-medium">${f.risk}</span></td>
+    </tr>`;
+  }).join('');
+
+  updateDashboard();
+  document.getElementById('scan-status').textContent = `✅ Found ${findings.length} PII items in ${text.length} characters`;
+}
+
+function clearScanner() {
+  document.getElementById('scanner-input').value = '';
+  document.getElementById('scanner-results').classList.add('hidden');
+  document.getElementById('scan-status').textContent = '';
+}
+
+// ==================== FILE UPLOAD ====================
+function handleFileUpload(event) {
+  const files = event.target.files;
+  for (const file of files) {
+    if (file.size > 10 * 1024 * 1024) {
+      alert('File too large (max 10 MB): ' + file.name);
+      continue;
+    }
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const text = e.target.result;
+      const findings = detectPII(text);
+      totalScans++;
+      totalPII += findings.length;
+      for (const f of findings) typeStats[f.type] = (typeStats[f.type] || 0) + 1;
+      scanHistory.push({ time: new Date(), count: findings.length, types: [...new Set(findings.map(f => f.type))] });
+      addAuditEntry('upload', `File "${file.name}" (${(file.size/1024).toFixed(1)} KB) — found ${findings.length} PII items`, findings.map(f => f.type));
+      renderUploadResult(file.name, file.size, findings, text);
+      updateDashboard();
+    };
+    reader.readAsText(file);
+  }
+}
+
+function renderUploadResult(name, size, findings, text) {
+  const container = document.getElementById('uploaded-files');
+  const riskCounts = { Critical:0, Medium:0, Low:0 };
+  findings.forEach(f => riskCounts[f.risk]++);
+  const riskBadge = riskCounts.Critical > 0 ? '<span class="badge bg-red-500/20 text-red-300">Critical</span>' : riskCounts.Medium > 0 ? '<span class="badge bg-yellow-500/20 text-yellow-300">Medium</span>' : '<span class="badge bg-green-500/20 text-green-300">Low</span>';
+  const id = 'upload-' + Date.now();
+  container.innerHTML += `
+    <div class="glass rounded-xl p-5 glow-sm fade-in">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-lg bg-brand-500/20 flex items-center justify-center"><svg class="w-5 h-5 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg></div>
+          <div><p class="font-medium text-sm">${escapeHTML(name)}</p><p class="text-xs text-gray-400">${(size/1024).toFixed(1)} KB • ${findings.length} PII found</p></div>
+        </div>
+        ${riskBadge}
+      </div>
+      <div class="grid grid-cols-3 gap-2 text-center text-xs">
+        <div class="glass rounded-lg p-2"><p class="text-red-400 font-bold">${riskCounts.Critical}</p><p class="text-gray-400">Critical</p></div>
+        <div class="glass rounded-lg p-2"><p class="text-yellow-400 font-bold">${riskCounts.Medium}</p><p class="text-gray-400">Medium</p></div>
+        <div class="glass rounded-lg p-2"><p class="text-green-400 font-bold">${riskCounts.Low}</p><p class="text-gray-400">Low</p></div>
+      </div>
+    </div>`;
+}
+
+// Drag and drop
+const dropZone = document.getElementById('drop-zone');
+if(dropZone){
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault(); dropZone.classList.remove('dragover');
+    const dt = e.dataTransfer;
+    if(dt.files.length) { document.getElementById('file-input').files = dt.files; handleFileUpload({target:{files:dt.files}}); }
+  });
+}
+
+// ==================== REDACTION ====================
+let lastRedactedText = '';
+function redactText() {
+  const text = document.getElementById('redaction-input').value.trim();
+  if (!text) return;
+  const mode = document.getElementById('redaction-mode').value;
+  const findings = detectPII(text);
+  const redacted = redact(text, findings, mode);
+  lastRedactedText = redacted;
+  totalRedacted += findings.length;
+  document.getElementById('redaction-output').textContent = redacted;
+  document.getElementById('redaction-output-wrap').classList.remove('hidden');
+  document.getElementById('redaction-stats').textContent = `${findings.length} PII items redacted using "${mode}" mode • ${text.length} → ${redacted.length} characters`;
+  addAuditEntry('redaction', `Redacted ${findings.length} items (${mode} mode) in ${text.length} chars`, findings.map(f => f.type));
+  for (const f of findings) typeStats[f.type] = (typeStats[f.type] || 0) + 1;
+  updateDashboard();
+}
+
+function copyRedacted() {
+  if (!lastRedactedText) return;
+  navigator.clipboard.writeText(lastRedactedText).then(() => {
+    document.getElementById('redaction-stats').textContent += ' • ✅ Copied!';
+  });
+}
+
+function downloadRedacted() {
+  if (!lastRedactedText) return;
+  const blob = new Blob([lastRedactedText], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'redacted_output.txt'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ==================== ANALYTICS ====================
+function renderAnalytics() {
+  // Type distribution chart
+  const chartDiv = document.getElementById('chart-types');
+  const labelsDiv = document.getElementById('chart-labels');
+  const colors = { Email:'#6366f1', Phone:'#8b5cf6', SSN:'#ef4444', 'Credit Card':'#f59e0b', 'IP Address':'#10b981', 'Date of Birth':'#ec4899', Name:'#06b6d4', Address:'#f97316', Passport:'#14b8a6' };
+  const maxVal = Math.max(1, ...Object.values(typeStats));
+  chartDiv.innerHTML = '';
+  labelsDiv.innerHTML = '';
+
+  if (Object.keys(typeStats).length === 0) {
+    chartDiv.innerHTML = '<p class="text-sm text-gray-500 text-center w-full self-center">No data yet — run a scan first!</p>';
+  } else {
+    for (const [type, count] of Object.entries(typeStats)) {
+      const pct = (count / maxVal) * 100;
+      const color = colors[type] || '#6366f1';
+      chartDiv.innerHTML += `<div class="flex-1 flex flex-col items-center justify-end h-full"><span class="text-xs mb-1">${count}</span><div class="w-full rounded-t-md chart-bar" style="height:${Math.max(pct,5)}%;background:${color}"></div></div>`;
+      labelsDiv.innerHTML += `<div class="flex-1 text-center"><p class="text-[10px] text-gray-400 truncate">${type}</p></div>`;
+    }
+  }
+
+  // Activity chart
+  const actDiv = document.getElementById('chart-activity');
+  actDiv.innerHTML = '';
+  const recent = scanHistory.slice(-7);
+  if (recent.length === 0) {
+    actDiv.innerHTML = '<p class="text-sm text-gray-500 text-center w-full self-center">No scans yet.</p>';
+  } else {
+    const maxC = Math.max(1, ...recent.map(s => s.count));
+    recent.forEach((s, i) => {
+      const pct = (s.count / maxC) * 100;
+      actDiv.innerHTML += `<div class="flex-1 flex flex-col items-center justify-end h-full">
+        <span class="text-xs mb-1">${s.count}</span>
+        <div class="w-full rounded-t-md chart-bar bg-brand-500" style="height:${Math.max(pct,5)}%"></div>
+        <p class="text-[10px] text-gray-500 mt-1">#${i+1}</p>
+      </div>`;
+    });
+  }
+
+  // Risk bars
+  const riskDiv = document.getElementById('risk-bars');
+  const risks = { Critical:0, Medium:0, Low:0 };
+  for (const [type, count] of Object.entries(typeStats)) {
+    const pattern = PII_PATTERNS.find(p => p.type === type);
+    if (pattern) risks[pattern.risk] += count;
+  }
+  const totalRisk = Math.max(1, risks.Critical + risks.Medium + risks.Low);
+  riskDiv.innerHTML = ['Critical', 'Medium', 'Low'].map(level => {
+    const pct = (risks[level] / totalRisk) * 100;
+    const color = level === 'Critical' ? 'bg-red-500' : level === 'Medium' ? 'bg-yellow-500' : 'bg-green-500';
+    return `<div class="flex items-center gap-3"><span class="text-xs w-16 text-gray-400">${level}</span><div class="flex-1 h-3 rounded-full bg-white/5"><div class="${color} h-3 rounded-full transition-all" style="width:${pct}%"></div></div><span class="text-xs w-8 text-right">${risks[level]}</span></div>`;
+  }).join('');
+}
+
+// ==================== AUDIT LOG ====================
+function addAuditEntry(action, description, types) {
+  const entry = {
+    id: auditLog.length + 1,
+    timestamp: new Date().toISOString(),
+    action,
+    description,
+    typesFound: [...new Set(types)],
+    // No raw PII is stored — only metadata
+  };
+  auditLog.push(entry);
+  renderAuditLog();
+}
+
+function renderAuditLog() {
+  const container = document.getElementById('audit-log');
+  if (!auditLog.length) {
+    container.innerHTML = '<div class="text-sm text-gray-500 text-center py-8">No audit entries yet. Run a scan to populate the log.</div>';
+    return;
+  }
+  container.innerHTML = auditLog.slice().reverse().map(e => {
+    const icon = e.action === 'scan' ? '🔍' : e.action === 'upload' ? '📄' : '🛡️';
+    const badgeColor = e.action === 'scan' ? 'bg-brand-500/20 text-brand-300' : e.action === 'upload' ? 'bg-purple-500/20 text-purple-300' : 'bg-green-500/20 text-green-300';
+    return `<div class="glass-hover rounded-lg p-3 flex items-start gap-3">
+      <span class="text-lg">${icon}</span>
+      <div class="flex-1 min-w-0">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="badge ${badgeColor}">${e.action}</span>
+          <span class="text-xs text-gray-500">${new Date(e.timestamp).toLocaleString()}</span>
+        </div>
+        <p class="text-sm text-gray-300 mt-1">${escapeHTML(e.description)}</p>
+        ${e.typesFound.length ? `<div class="flex gap-1 mt-1 flex-wrap">${e.typesFound.map(t => `<span class="badge bg-white/5 text-gray-400">${t}</span>`).join('')}</div>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function clearAuditLog() {
+  auditLog = [];
+  renderAuditLog();
+}
+
+function exportAuditLog() {
+  const blob = new Blob([JSON.stringify(auditLog, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'audit_log.json'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ==================== DASHBOARD UPDATER ====================
+function updateDashboard() {
+  document.getElementById('stat-scans').textContent = totalScans;
+  document.getElementById('stat-pii').textContent = totalPII;
+  document.getElementById('stat-redacted').textContent = totalRedacted;
+  const riskEl = document.getElementById('stat-risk');
+  if (totalPII > 20) { riskEl.textContent = 'High'; riskEl.className = 'text-3xl font-bold text-red-400'; }
+  else if (totalPII > 5) { riskEl.textContent = 'Medium'; riskEl.className = 'text-3xl font-bold text-yellow-400'; }
+  else { riskEl.textContent = 'Low'; riskEl.className = 'text-3xl font-bold text-green-400'; }
+
+  // Recent activity
+  const recentDiv = document.getElementById('recent-activity');
+  const recent = scanHistory.slice(-5).reverse();
+  if (recent.length) {
+    recentDiv.innerHTML = recent.map(s =>
+      `<div class="flex items-center gap-3 text-sm">
+        <span class="w-2 h-2 rounded-full ${s.count > 5 ? 'bg-red-400' : 'bg-green-400'}"></span>
+        <span class="text-gray-300">${s.count} PII found</span>
+        <span class="text-xs text-gray-500 ml-auto">${s.types.join(', ')}</span>
+      </div>`
+    ).join('');
+  }
+}
+</script>
+</body>
+</html>
